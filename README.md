@@ -1,5 +1,7 @@
 # sml-ed25519
 
+[![CI](https://github.com/sjqtentacles/sml-ed25519/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-ed25519/actions/workflows/ci.yml)
+
 Ed25519 digital signatures over Edwards25519 in pure Standard ML (RFC 8032)
 
 ## Installation
