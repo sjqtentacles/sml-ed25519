@@ -125,7 +125,8 @@ struct
         , 0wx510e527fade682d1, 0wx9b05688c2b3e6c1f
         , 0wx1f83d9abfb41bd6b, 0wx5be0cd19137e2179 ]
       val mlen   = String.size msg
-      val bitlen = mlen * 8
+      (* in Word64: mlen * 8 overflows a 32-bit int from 2^28 bytes on *)
+      val bitlen = Word64.<< (Word64.fromInt mlen, 0w3)
       (* Padding: 0x80, zeros, 16-byte BE length (we only handle mlen < 2^61) *)
       val pad1   = String.str (Char.chr 128)
       val fill   = (112 - (mlen + 1) mod 128 + 128) mod 128
@@ -134,8 +135,7 @@ struct
       val lenhi  = "\000\000\000\000\000\000\000\000"
       val lenlo  = String.implode (List.tabulate (8, fn i =>
                      Char.chr (Word64.toInt (Word64.andb
-                       (Word64.>> (Word64.fromInt bitlen,
-                                   Word.fromInt (56 - i*8)), 0wxff)))))
+                       (Word64.>> (bitlen, Word.fromInt (56 - i*8)), 0wxff)))))
       val padded = msg ^ pad1 ^ zeros ^ lenhi ^ lenlo
       val nblk   = String.size padded div 128
       val () = List.app (fn b => compress hv padded (b * 128))
@@ -155,6 +155,8 @@ end
 
 structure Ed25519 : ED25519 =
 struct
+  exception InvalidLength of string
+
   val seedSize      = 32
   val publicKeySize = 32
   val secretKeySize = 64
@@ -218,6 +220,7 @@ struct
       , t = modp (IntInf.* (e, h)) }
     end
 
+  (* n * pt for public n; run time depends on the bits of n. *)
   fun scalarMul (n : IntInf.int) (pt : point) : point =
     let
       fun go n pt acc =
@@ -227,6 +230,22 @@ struct
           in go (IntInf.div (n, two)) (padd pt pt) acc' end
     in
       go n pt O
+    end
+
+  (* n * pt for secret 0 <= n < 2^255: always 255 rounds of two additions, so
+     the number of point operations reveals neither the bit length nor the
+     weight of n. Both candidates go through a vector so that neither
+     addition can be skipped. (IntInf itself is not constant-time.) *)
+  fun scalarMulSecret (n : IntInf.int) (pt : point) : point =
+    let
+      fun go (0, _, _, acc) = acc
+        | go (i, n, pt, acc) =
+            let
+              val both = Vector.fromList [acc, padd acc pt]
+              val bit = IntInf.toInt (IntInf.mod (n, two))
+            in go (i - 1, IntInf.div (n, two), padd pt pt, Vector.sub (both, bit)) end
+    in
+      go (255, n, pt, O)
     end
 
   fun decodeIntLE (s : string) : IntInf.int =
@@ -258,6 +277,8 @@ struct
       String.implode (List.tabulate (32, fn i => Char.chr (Array.sub (bytes, i))))
     end
 
+  (* RFC 8032 section 5.1.3. NONE for y >= p, for a y with no matching x, and
+     for x = 0 with the sign bit set. Expects 32 bytes. *)
   fun decodePoint (s : string) : point option =
     let
       val raw  = decodeIntLE s
@@ -274,7 +295,9 @@ struct
       val x1   = if modp (IntInf.* (x0, x0)) = x2 then x0
                  else modp (IntInf.* (x0, i_val))
     in
-      if modp (IntInf.* (x1, x1)) <> x2 then NONE
+      if y >= p then NONE
+      else if modp (IntInf.* (x1, x1)) <> x2 then NONE
+      else if x1 = zero andalso sign = 1 then NONE
       else
         let val x = if IntInf.toInt (IntInf.andb (x1, one)) = sign
                     then x1 else IntInf.- (p, x1)
@@ -294,22 +317,26 @@ struct
 
   fun keypair (seed : string) : {sk: string, pk: string} =
     let
+      val () = if String.size seed = seedSize then ()
+               else raise InvalidLength "keypair: seed must be 32 bytes"
       val h  = Sha512Impl.hash seed
       val a  = clampScalar (String.substring (h, 0, 32))
-      val pk = encodePoint (scalarMul a B)
+      val pk = encodePoint (scalarMulSecret a B)
     in
       {sk = seed ^ pk, pk = pk}
     end
 
   fun sign (sk : string) (msg : string) : string =
     let
+      val ()     = if String.size sk = secretKeySize then ()
+                   else raise InvalidLength "sign: secret key must be 64 bytes"
       val seed   = String.substring (sk, 0, 32)
       val pk     = String.substring (sk, 32, 32)
       val h      = Sha512Impl.hash seed
       val a      = clampScalar (String.substring (h, 0, 32))
       val prefix = String.substring (h, 32, 32)
       val r      = modl (decodeIntLE (Sha512Impl.hash (prefix ^ msg)))
-      val rEnc   = encodePoint (scalarMul r B)
+      val rEnc   = encodePoint (scalarMulSecret r B)
       val k      = modl (decodeIntLE (Sha512Impl.hash (rEnc ^ pk ^ msg)))
       val s      = modl (IntInf.+ (r, IntInf.* (k, a)))
     in
@@ -317,6 +344,8 @@ struct
     end
 
   fun verify (pk : string) (msg : string) (sigBytes : string) : bool =
+    String.size pk = publicKeySize andalso String.size sigBytes = signatureSize
+    andalso
     (let
        val rEnc = String.substring (sigBytes, 0, 32)
        val R    = case decodePoint rEnc of SOME p => p | NONE => raise Fail "bad R"
