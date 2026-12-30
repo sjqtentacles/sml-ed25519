@@ -33,23 +33,33 @@ val _ = Ed25519.secretKeySize  (* 64 *)
 val _ = Ed25519.signatureSize  (* 64 *)
 ```
 
+`keypair` and `sign` raise `InvalidLength` for a seed or secret key of the wrong
+size. `verify` returns `false` for a key or signature of the wrong size or with a
+non-canonical point.
+
+## Security
+
+Key generation and signing always do the same number of point additions, but the
+arithmetic underneath is `IntInf`, which is not constant-time. Do not use this
+library where an attacker can time signing.
+
 ## Example
 
 `make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
-derives keypairs, signs, and verifies on the fixed RFC 8032 Section 6 test
+derives keypairs, signs, and verifies on RFC 8032 section 7.1 test
 vectors, printing the public key and signature in hex:
 
 ```
 $ make example
-RFC 8032 Vector 1 (zero seed, empty message):
-  public key = 3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29
-  signature  = 8f895b3cafe2c9506039d0e2a66382568004674fe8d237785092e40d6aaf483e4fc60168705f31f101596138ce21aa357c0d32a064f423dc3ee4aa3abf53f803
+RFC 8032 TEST 1 (empty message):
+  public key = d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+  signature  = e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
   verify     = true
   verify("x")= false
 
-RFC 8032 Vector 2 (1-byte message 0x72):
-  public key = 9a5ba5b513ebb0feae9e36e5a12ad5d44b1481fd1a87ee1770969217394d3186
-  signature  = b7f1385da825b01a227f1c71b63bfd7773bd2dcd832137cbd5ce4ce7ee5ca53d109ddd4f5c0e778bc1318cd8a02c059235275927e04bc3ee01d138c43dbb430b
+RFC 8032 TEST 2 (1-byte message 0x72):
+  public key = 3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c
+  signature  = 92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00
   verify     = true
 ```
 
